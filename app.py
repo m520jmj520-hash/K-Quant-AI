@@ -1,447 +1,333 @@
-# K-QUANT AI V2.5 - Streamlit Web App
-import os, json, time, warnings, requests, feedparser
-import numpy as np
-import pandas as pd
-import yfinance as yf
-import matplotlib.pyplot as plt
-import streamlit as st
-from datetime import datetime, date
-from urllib.parse import quote
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-from sklearn.ensemble import HistGradientBoostingClassifier
-warnings.filterwarnings("ignore")
+## 第二段（第 468～934 行）
 
-VERSION = "K-Quant AI V2.5"
-HISTORY_YEARS = 10
-HORIZONS = [1, 3, 5, 10]
-RETURN_STEP = 0.5
-RETURN_RANGES = {1: (-7.5, 7.5), 3: (-7.5, 7.5), 5: (-7.5, 7.5), 10: (-7.5, 7.5)}
-MIN_TRAIN_SAMPLES = 250
-MIN_TEST_SAMPLES = 40
-RANDOM_STATE = 42
-OUTPUT_FOLDER = "outputs"
-os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+繼續接在第一段最後面：
 
-FEATURE_COLUMNS = [
-    "Return_1", "Return_2", "Return_5",
-    "Return_10", "Return_20",
+```python
+        })
 
-    "MA5_Ratio", "MA10_Ratio", "MA20_Ratio",
-    "MA60_Ratio", "MA120_Ratio", "MA200_Ratio",
-
-    "RSI",
-    "MACD_Ratio", "MACD_Hist",
-
-    "BB_Position", "ATR_Ratio",
-
-    "Volume_Ratio", "Volume_Change", "OBV_Change",
-
-    "Volatility_5", "Volatility_20", "Volatility_60",
-
-    "High_Low_Ratio", "Open_Close_Ratio",
-
-    "Day_Of_Week", "Month"
-]
-
-
-def resolve_ticker(user_input):
-
-    user_input = str(user_input).strip()
-
-    if not user_input:
-        raise ValueError("請輸入股票代號。")
-
-    if "." in user_input:
-        candidates = [user_input.upper()]
-
-    elif user_input.isdigit() and len(user_input) == 4:
-        candidates = [
-            user_input + ".TW",
-            user_input + ".TWO"
-        ]
-
-    else:
-        candidates = [user_input.upper()]
-
-    for ticker in candidates:
-
-        try:
-
-            data = yf.download(
-                ticker,
-                period="5d",
-                progress=False,
-                auto_adjust=True,
-                threads=False
-            )
-
-            if not data.empty:
-                return ticker
-
-        except Exception:
-            pass
-
-    try:
-
-        search = yf.Search(
-            user_input,
-            max_results=10
-        )
-
-        for item in getattr(search, "quotes", []):
-
-            ticker = item.get("symbol")
-
-            if not ticker:
-                continue
-
-            data = yf.download(
-                ticker,
-                period="5d",
-                progress=False,
-                auto_adjust=True,
-                threads=False
-            )
-
-            if not data.empty:
-                return ticker
-
-    except Exception:
-        pass
-
-    raise ValueError(
-        "找不到標的，請確認代號或資料來源是否支援。"
+    # ★ 新增：依照機率由高至低排序
+    distribution.sort(
+        key=lambda x: x["發生機率(%)"],
+        reverse=True
     )
 
+    # --------------------------------------------------------
+    # 上漲與下跌總機率
+    # --------------------------------------------------------
+
+    down_probability = float(probabilities[0])
+    up_probability = float(probabilities[-1])
+
+    for class_id in range(1, n_classes - 1):
+
+        a = inner_edges[class_id - 1]
+        b = a + RETURN_STEP
+
+        p = float(probabilities[class_id])
+
+        if b <= 0:
+            down_probability += p
+
+        elif a >= 0:
+            up_probability += p
+
+        else:
+
+            down_probability += (
+                p * (abs(a) / RETURN_STEP)
+            )
+
+            up_probability += (
+                p * (b / RETURN_STEP)
+            )
+
+    expected_return = float(
+        probabilities @ class_return_means
+    )
+
+    train_class_counts = np.bincount(
+        y_train.to_numpy(),
+        minlength=n_classes
+    )
+
+    test_class_counts = np.bincount(
+        y_test_array,
+        minlength=n_classes
+    )
+
+    return {
+
+        "預測天數": horizon,
+
+        "上漲機率": up_probability * 100,
+
+        "下跌機率": down_probability * 100,
+
+        "預期報酬率": expected_return,
+
+        "精確級距準確率": exact_accuracy * 100,
+
+        "±0.5%級距命中率": within_05_accuracy * 100,
+
+        "±1.0%級距命中率": within_10_accuracy * 100,
+
+        "方向準確率": direction_accuracy * 100,
+
+        "基準方向準確率": baseline_direction_accuracy * 100,
+
+        "報酬預測MAE": mae,
+
+        "基準報酬MAE": baseline_mae,
+
+        "報酬預測RMSE": rmse,
+
+        "Brier Score": brier,
+
+        "基準 Brier Score": baseline_brier,
+
+        "訓練樣本數": len(y_train),
+
+        "測試樣本數": len(y_test),
+
+        "使用特徵數": len(usable_columns),
+
+        "訓練級距樣本數": train_class_counts.tolist(),
+
+        "測試級距樣本數": test_class_counts.tolist(),
+
+        "報酬率分布": distribution
+
+    }
+
 
 # ============================================================
-# 4. 歷史行情下載
+# 10. 基本面
 # ============================================================
 
-def download_history(ticker, analysis_date):
+def get_fundamentals(ticker):
+
+    stock = yf.Ticker(ticker)
+
+    try:
+        info = stock.get_info()
+    except Exception:
+        info = {}
+
+    fields = {
+
+        "公司名稱": info.get("longName"),
+        "交易市場": info.get("exchange"),
+        "產業": info.get("industry"),
+        "市值": info.get("marketCap"),
+        "本益比": info.get("trailingPE"),
+        "預估本益比": info.get("forwardPE"),
+        "股價淨值比": info.get("priceToBook"),
+        "EPS": info.get("trailingEps"),
+        "營收": info.get("totalRevenue"),
+        "毛利率": info.get("grossMargins"),
+        "營業利益率": info.get("operatingMargins"),
+        "股息殖利率": info.get("dividendYield"),
+        "52週最高": info.get("fiftyTwoWeekHigh"),
+        "52週最低": info.get("fiftyTwoWeekLow")
+
+    }
+
+    return fields
+
+
+# ============================================================
+# 11. 新聞搜尋
+# ============================================================
+
+def search_news(ticker, analysis_date):
+
+    query = (
+        ticker
+        .replace(".TW", "")
+        .replace(".TWO", "")
+    )
+
+    url = (
+        "https://news.google.com/rss/search?q="
+        + quote(query)
+        + "&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+    )
+
+    response = requests.get(
+        url,
+        timeout=20,
+        headers={
+            "User-Agent": "Mozilla/5.0"
+        }
+    )
+
+    response.raise_for_status()
+
+    feed = feedparser.parse(
+        response.content
+    )
 
     cutoff = pd.Timestamp(
         analysis_date
-    ).normalize()
+    ).date()
 
-    end_date = cutoff + pd.Timedelta(days=1)
+    news = []
 
-    start_date = (
-        end_date - pd.DateOffset(years=HISTORY_YEARS)
-    )
+    for item in feed.entries:
 
-    data = yf.download(
-        ticker,
-        start=start_date.strftime("%Y-%m-%d"),
-        end=end_date.strftime("%Y-%m-%d"),
-        interval="1d",
-        auto_adjust=True,
-        progress=False,
-        threads=False
-    )
-
-    if data.empty:
-        raise ValueError("歷史行情下載失敗。")
-
-    if isinstance(data.columns, pd.MultiIndex):
-        data.columns = data.columns.get_level_values(0)
-
-    data = data.loc[
-        :, ~data.columns.duplicated()
-    ].copy()
-
-    required = [
-        "Open", "High", "Low", "Close", "Volume"
-    ]
-
-    for col in required:
-
-        if col not in data.columns:
-            raise ValueError("缺少行情欄位：" + col)
-
-        data[col] = pd.to_numeric(
-            data[col],
-            errors="coerce"
+        published = item.get(
+            "published_parsed"
         )
 
-    data = data.replace(
-        [np.inf, -np.inf],
-        np.nan
-    )
+        if published:
 
-    data = data.dropna(
-        subset=required
-    )
+            published_date = datetime(
+                *published[:6]
+            ).date()
 
-    data = data.sort_index()
+            if published_date > cutoff:
+                continue
 
-    data = data[
-        data.index.date <= cutoff.date()
-    ]
+        news.append({
 
-    valid = (
-        (data["Open"] > 0) &
-        (data["High"] > 0) &
-        (data["Low"] > 0) &
-        (data["Close"] > 0) &
-        (data["Volume"] >= 0) &
-        (
-            data["High"] >=
-            data[["Open", "Close", "Low"]].max(axis=1)
-        ) &
-        (
-            data["Low"] <=
-            data[["Open", "Close", "High"]].min(axis=1)
-        )
-    )
+            "標題": item.get("title"),
+            "時間": item.get("published"),
+            "連結": item.get("link")
 
-    removed = int((~valid).sum())
+        })
 
-    data = data.loc[valid].copy()
+        if len(news) >= 15:
+            break
 
-    if removed:
-        print("排除異常行情：", removed, "筆")
-
-    if len(data) < 250:
-        raise ValueError("有效歷史資料不足250筆。")
-
-    return data
+    return news
 
 
 # ============================================================
-# 5. 技術指標
+# 12. 技術報告
 # ============================================================
 
-def calculate_features(data):
+def technical_report(df):
 
-    df = data.copy()
+    latest = df.iloc[-1]
 
-    close = df["Close"].astype(float)
-    open_ = df["Open"].astype(float)
-    volume = df["Volume"].astype(float)
+    fields = {
 
-    safe_close = close.replace(0, np.nan)
+        "收盤價": latest["Close"],
 
-    # 報酬率
-    for n in [1, 2, 5, 10, 20]:
+        "MA5": latest["MA5"],
+        "MA20": latest["MA20"],
+        "MA60": latest["MA60"],
+        "MA200": latest["MA200"],
 
-        df[f"Return_{n}"] = close.pct_change(
-            n,
-            fill_method=None
-        )
+        "MA5相對位置(%)": latest["MA5_Ratio"] * 100,
+        "MA20相對位置(%)": latest["MA20_Ratio"] * 100,
+        "MA60相對位置(%)": latest["MA60_Ratio"] * 100,
+        "MA200相對位置(%)": latest["MA200_Ratio"] * 100,
 
-    # 均線
-    for n in [5, 10, 20, 60, 120, 200]:
+        "RSI": latest["RSI"],
+        "MACD比例": latest["MACD_Ratio"],
+        "布林位置": latest["BB_Position"],
 
-        ma = close.rolling(
-            n,
-            min_periods=n
-        ).mean()
+        "ATR比例(%)": latest["ATR_Ratio"] * 100,
 
-        df[f"MA{n}"] = ma
+        "成交量相對20日均量": latest["Volume_Ratio"],
 
-        df[f"MA{n}_Ratio"] = (
-            close / ma.replace(0, np.nan)
-        ) - 1
+        "20日波動率(%)": latest["Volatility_20"] * 100
 
-    # RSI
-    delta = close.diff()
+    }
 
-    gain = delta.clip(lower=0)
-    loss = -delta.clip(upper=0)
-
-    avg_gain = gain.ewm(
-        alpha=1/14,
-        adjust=False,
-        min_periods=14
-    ).mean()
-
-    avg_loss = loss.ewm(
-        alpha=1/14,
-        adjust=False,
-        min_periods=14
-    ).mean()
-
-    rs = avg_gain / avg_loss.replace(0, np.nan)
-
-    df["RSI"] = 100 - 100 / (1 + rs)
-
-    df.loc[
-        (avg_loss == 0) & (avg_gain > 0),
-        "RSI"
-    ] = 100
-
-    df.loc[
-        (avg_gain == 0) & (avg_loss > 0),
-        "RSI"
-    ] = 0
-
-    df.loc[
-        (avg_gain == 0) & (avg_loss == 0),
-        "RSI"
-    ] = 50
-
-    # MACD
-    ema12 = close.ewm(
-        span=12,
-        adjust=False
-    ).mean()
-
-    ema26 = close.ewm(
-        span=26,
-        adjust=False
-    ).mean()
-
-    macd = ema12 - ema26
-
-    signal = macd.ewm(
-        span=9,
-        adjust=False
-    ).mean()
-
-    df["MACD_Ratio"] = macd / safe_close
-
-    df["MACD_Hist"] = (
-        macd - signal
-    ) / safe_close
-
-    # 布林通道
-    mid = close.rolling(20).mean()
-
-    std = close.rolling(20).std()
-
-    upper = mid + 2 * std
-    lower = mid - 2 * std
-
-    width = (upper - lower).replace(
-        0,
-        np.nan
-    )
-
-    df["BB_Position"] = (
-        close - lower
-    ) / width
-
-    # ATR
-    previous_close = close.shift(1)
-
-    tr = pd.concat(
-        [
-            df["High"] - df["Low"],
-            (df["High"] - previous_close).abs(),
-            (df["Low"] - previous_close).abs()
-        ],
-        axis=1
-    ).max(axis=1)
-
-    atr = tr.rolling(14).mean()
-
-    df["ATR_Ratio"] = atr / safe_close
-
-    # 成交量
-    volume_ma = volume.rolling(20).mean()
-
-    df["Volume_Ratio"] = (
-        volume / volume_ma.replace(0, np.nan)
-    )
-
-    df["Volume_Change"] = volume.pct_change(
-        fill_method=None
-    )
-
-    # OBV
-    direction = np.sign(
-        close.diff()
-    ).fillna(0)
-
-    obv = (
-        direction * volume
-    ).cumsum()
-
-    volume_scale = volume.rolling(
-        20
-    ).sum().replace(0, np.nan)
-
-    df["OBV_Change"] = (
-        obv.diff(5) / volume_scale
-    )
-
-    # 波動率
-    daily_return = close.pct_change(
-        fill_method=None
-    )
-
-    for n in [5, 20, 60]:
-
-        df[f"Volatility_{n}"] = (
-            daily_return.rolling(n).std()
-        )
-
-    # K線
-    df["High_Low_Ratio"] = (
-        df["High"] - df["Low"]
-    ) / safe_close
-
-    df["Open_Close_Ratio"] = (
-        close - open_
-    ) / open_.replace(0, np.nan)
-
-    # 時間特徵
-    df["Day_Of_Week"] = df.index.dayofweek
-    df["Month"] = df.index.month
-
-    df[FEATURE_COLUMNS] = df[
-        FEATURE_COLUMNS
-    ].replace(
-        [np.inf, -np.inf],
-        np.nan
-    )
-
-    df[FEATURE_COLUMNS] = df[
-        FEATURE_COLUMNS
-    ].mask(
-        df[FEATURE_COLUMNS].abs() > 1e6
-    )
-
-    return df
+    return {
+        k: float(v) if pd.notna(v) else None
+        for k, v in fields.items()
+    }
 
 
 # ============================================================
-# 6. 報酬率級距
+# 13. 支撐與壓力
 # ============================================================
 
-def create_return_bins(horizon):
+def support_resistance(df):
 
-    lower, upper = RETURN_RANGES[horizon]
+    return {
 
-    edges = np.arange(
-        lower,
-        upper + 1e-9,
-        RETURN_STEP
-    )
+        "60日最低價": float(
+            df.tail(60)["Low"].min()
+        ),
 
-    edges = np.concatenate([
-        [-np.inf],
-        edges,
-        [np.inf]
-    ])
+        "60日最高價": float(
+            df.tail(60)["High"].max()
+        ),
 
-    labels = [f"< {lower:.1f}%"]
+        "20日最低價": float(
+            df.tail(20)["Low"].min()
+        ),
 
-    middle_edges = np.arange(
-        lower,
-        upper - 1e-9,
-        RETURN_STEP
-    )
-
-    for a in middle_edges:
-
-        b = a + RETURN_STEP
-
-        labels.append(
-            f"{a:+.1f}% ～ {b:+.1f}%"
+        "20日最高價": float(
+            df.tail(20)["High"].max()
         )
+
+    }
+
+
+# ============================================================
+# 14. 圖表
+# ============================================================
+
+def draw_charts(df, ticker):
+
+    fig, axes = plt.subplots(
+        3,
+        1,
+        figsize=(15, 11),
+        sharex=True
+    )
+
+    close = df["Close"]
+
+    axes[0].plot(
+        df.index,
+        close,
+        label="Close"
+    )
+
+    for n in [20, 60, 200]:
+
+        axes[0].plot(
+            df.index,
+            close.rolling(n).mean(),
+            label=f"MA{n}"
+        )
+
+    axes[0].set_title(
+        ticker + " Price Analysis"
+    )
+
+    axes[0].legend()
+    axes[0].grid()
+
+    axes[1].plot(
+        df.index,
+        df["RSI"],
+        label="RSI"
+    )
+
+    axes[1].axhline(70, linestyle="--")
+    axes[1].axhline(30, linestyle="--")
+
+    axes[1].legend()
+    axes[1].grid()
+
+    axes[2].bar(
+        df.index,
+        df["Volume"]
+    )
+
+    axes[2].set_title("Volume")
+    axes[2].grid()
+
+    plt.tight_layout()
+    plt.show()
+            )
 
     labels.append(
         f">= {upper:.1f}%"
@@ -907,8 +793,7 @@ def train_and_predict(df, horizon):
             "訓練樣本數": int(
                 (y == i).sum()
             )
-
-        })
+                    })
 
     # ★ 新增：依照機率由高至低排序
     distribution.sort(
@@ -951,7 +836,7 @@ def train_and_predict(df, horizon):
     )
 
     train_class_counts = np.bincount(
-       y_train.to_numpy(),
+        y_train.to_numpy(),
         minlength=n_classes
     )
 
@@ -1247,7 +1132,8 @@ with st.form("analysis_form"):
     with col1:
         stock_input = st.text_input("股票代號", placeholder="例如：0050、2330、TQQQ、AAPL")
     with col2:
-        analysis_date = st.date_input("分析日期", value=date.today(), max_value=date.today())
+        taipei_today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+        analysis_date = st.date_input("分析日期", value=taipei_today, max_value=taipei_today)
     submitted = st.form_submit_button("開始分析", type="primary", use_container_width=True)
 
 if submitted:
